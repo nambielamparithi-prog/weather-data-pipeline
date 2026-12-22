@@ -1,5 +1,10 @@
-import requests
+import logging
+import time
+
 import pandas as pd
+import requests
+
+logger = logging.getLogger(__name__)
 
 URL = "https://api.open-meteo.com/v1/forecast"
 
@@ -13,16 +18,23 @@ CITIES = {
 }
 
 
-def fetch_current_weather(latitude, longitude):
+def fetch_current_weather(latitude, longitude, retries=3, delay=2):
     params = {
         "latitude": latitude,
         "longitude": longitude,
         "current": "temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m",
         "timezone": "Asia/Kolkata",
     }
-    response = requests.get(URL, params=params, timeout=10)
-    response.raise_for_status()
-    return response.json()
+    for attempt in range(1, retries + 1):
+        try:
+            response = requests.get(URL, params=params, timeout=10)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as error:
+            logger.warning("Attempt %s/%s failed: %s", attempt, retries, error)
+            if attempt == retries:
+                raise
+            time.sleep(delay * attempt)
 
 
 def collect_all_cities():
@@ -40,7 +52,7 @@ def collect_all_cities():
                 "wind_speed_kmh": c["wind_speed_10m"],
             })
         except (requests.RequestException, KeyError) as error:
-            print(f"Failed for {city}: {error}")
+            logger.error("Giving up on %s: %s", city, error)
     return pd.DataFrame(rows)
 
 
@@ -51,10 +63,3 @@ def clean_data(df):
     df = df.dropna()
     df = df.drop_duplicates(subset=["city", "observed_at"])
     return df
-
-
-if __name__ == "__main__":
-    raw = collect_all_cities()
-    df = clean_data(raw)
-    print(df)
-    print(df.dtypes)
